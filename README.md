@@ -31,8 +31,75 @@ git clone https://gitlab.uwe.ac.uk/br-gaster/iot_ws2_part2
 Your main task is to implement missing functionalities in the `chat_server.cpp` file. Focus on the following functions:
 
 - `handle_join`: Manage new client join requests.
+```cpp
+void handle_join(
+    online_users& users, std::string username, std::string,
+    struct sockaddr_in& client_address, uwe::socket& sock, bool& exit_loop) {
+    
+    if (users.find(username) != users.end()) {
+        handle_error(ERR_USER_ALREADY_ONLINE, client_address, sock, exit_loop);
+    } else {
+        auto* addr = new sockaddr_in(client_address);
+        users[username] = addr;
+        
+        auto msg = chat::jack_msg();
+        sock.sendto(reinterpret_cast<const char*>(&msg), sizeof(msg), 0, (sockaddr*)&client_address, sizeof(client_address));
+        
+        for (const auto& user : users) {
+            if (user.first != username) {
+                auto broadcastMsg = chat::broadcast_msg("Server", username + " has joined the chat.");
+                sock.sendto(reinterpret_cast<const char*>(&broadcastMsg), sizeof(broadcastMsg), 0, (sockaddr*)user.second, sizeof(sockaddr_in));
+            }
+        }
+
+        handle_list(users, USER_ALL, "", client_address, sock, exit_loop);
+    }
+}
+```
 - `handle_directmessage`: Enable direct messaging between clients.
+```cpp
+void handle_directmessage(
+     online_users& users, std::string sender_username, std::string message,
+    struct sockaddr_in& sender_address, uwe::socket& sock, bool& exit_loop) {
+    
+    auto separator_pos = message.find(':');
+    if (separator_pos != std::string::npos) {
+        std::string recipient_username = message.substr(0, separator_pos);
+        std::string actual_message = message.substr(separator_pos + 1);
+
+        auto it = users.find(recipient_username);
+        if (it != users.end()) {
+            // Construct the direct message
+            auto dm_msg = chat::dm_msg(sender_username, actual_message);
+            
+            // Send the direct message to the intended recipient
+            sock.sendto(reinterpret_cast<const char*>(&dm_msg), sizeof(dm_msg), 0,
+                        (sockaddr*)it->second, sizeof(sockaddr_in));
+            DEBUG("Direct message sent from %s to %s: %s\n", sender_username.c_str(), recipient_username.c_str(), actual_message.c_str());
+        } else {
+            // Recipient user not found, handle error
+            // handle_error(ERR_USER_NOT_FOUND, sender_address, sock, exit_loop);
+        }
+    } else {
+        // Malformed direct message, handle error
+        // handle_error(ERR_INVALID_MESSAGE, sender_address, sock, exit_loop);
+    }
+}
+```
 - `handle_exit`: Handle requests to shut down the server.
+```cpp
+void handle_exit(
+    online_users& users, std::string, std::string, 
+    struct sockaddr_in& client_address, uwe::socket& sock, bool& exit_loop) {
+    
+    for (const auto& user : users) {
+        auto msg = chat::exit_msg();
+        sock.sendto(reinterpret_cast<const char*>(&msg), sizeof(msg), 0, (sockaddr*)user.second, sizeof(sockaddr_in));
+    }
+    users.clear();
+    exit_loop = true;
+}
+```
 
 Each function should process messages according to the chat protocol, with details provided in `chat.hpp`.
 
@@ -93,7 +160,41 @@ Communication between these threads and the main thread is facilitated by channe
 #### Functionality to Implement
 
 - **Direct Messaging and Broadcasting:** Utilize the `to_type` function to handle different message types from the UI. Implement the logic for sending direct messages (`dm`) and broadcasting messages (`bc`) to other users.
+```cpp
+ case chat::DIRECTMESSAGE: {
+                                if (cmds.size() >= 3) {
+                                    std::string recipient_username = cmds[1];
+                                    std::string actual_message = cmds[2];
+                                    for (size_t i = 3; i < cmds.size(); ++i) {
+                                        actual_message += ":" + cmds[i];
+                                    }
+                                    chat::chat_message dm_msg = chat::dm_msg(username, recipient_username + ":" + actual_message);
+                                    sock.sendto(reinterpret_cast<const char*>(&dm_msg), sizeof(dm_msg), 0,
+                                                (sockaddr*)&server_address, sizeof(server_address));
+                                }
+                                break;
+                            }
+```
 - **List, Leave, and Exit Commands:** Implement additional commands allowing users to list all users, leave the chat, or exit the application.
+```cpp
+// If the LEAVE command was received, mark as having sent the leave command and send a leave message to the server.
+                            case chat::LEAVE: {
+                                DEBUG("Received LEAVE from GUI\n");
+                                sent_leave = true;
+                                chat::chat_message leave_msg = chat::leave_msg();
+                                sock.sendto(reinterpret_cast<const char*>(&leave_msg), sizeof(chat::chat_message), 0, (sockaddr*)&server_address, sizeof(server_address));      
+                                break;
+                            }
+                            // If the EXIT command was received, send an exit message to the server and set the loop flag to exit.
+                            case chat::EXIT: {
+                                DEBUG("Received Exit from GUI\n");
+                                chat::chat_message exit_msg = chat::exit_msg();
+                                sock.sendto(reinterpret_cast<const char*>(&exit_msg), sizeof(chat::chat_message), 0,
+                                            (sockaddr*)&server_address, sizeof(server_address));
+                                exit_loop = true;  
+                                break;
+                            }
+```
 - **Server Message Processing:** In the receiver thread function, add logic to handle different types of messages from the server, such as broadcast messages, direct messages, and system commands like `LIST`, `LEAVE`, `EXIT`, and `ERROR`.
 
 ### Compilation and Running
