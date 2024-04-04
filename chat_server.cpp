@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-
+ 
 #include <chat.hpp>
 
 #define USER_ALL "__ALL"
@@ -72,24 +72,31 @@ void handle_error(uint16_t err, struct sockaddr_in& client_address, uwe::socket&
 void handle_broadcast(
     online_users& online_users, std::string username, std::string msg,
     struct sockaddr_in& client_address, uwe::socket& sock, bool& exit_loop) {
-     DEBUG("Received broadcast\n");
+    
+    DEBUG("Received broadcast\n");
 
-    // send message to all users, except the one we received it from
-    for (const auto user: online_users) {
-        DEBUG("username %s\n", user.first.c_str());
-        if (strcmp(inet_ntoa(client_address.sin_addr), inet_ntoa(user.second->sin_addr)) == 0 &&
-            client_address.sin_port != user.second->sin_port) {
-            // send BC
-            auto m = chat::broadcast_msg(username, msg);
+    auto m = chat::broadcast_msg(username, msg); // Create the broadcast message once
+
+    // Iterate over the map of online users and send the message to each user except the sender
+    for (const auto& user_pair : online_users) {
+        // Check if the user is not the sender
+        if (client_address.sin_addr.s_addr != user_pair.second->sin_addr.s_addr ||
+            client_address.sin_port != user_pair.second->sin_port) {
+
+            // Send the broadcast message to the user
             int len = sock.sendto(
                 reinterpret_cast<const char*>(&m), sizeof(chat::chat_message), 0,
-                (sockaddr*)user.second, sizeof(struct sockaddr_in));
-        }
-        else {
+                (struct sockaddr*)user_pair.second, sizeof(struct sockaddr_in));
+                
+            // Log the send operation
+            DEBUG("Broadcast message sent to %s\n", user_pair.first.c_str());
+        } else {
+            // This is the sender, do not send the message back to them
             DEBUG("Not sending message to self: %s\n", msg.c_str());
         }
     }
 }
+
 
 /**
  * @brief handle join messageß
@@ -102,25 +109,29 @@ void handle_broadcast(
  * @parm exit_loop set to true if event loop is to terminate
 */
 void handle_join(
-    online_users& online_users, std::string username, std::string, 
+    online_users& users, std::string username, std::string,
     struct sockaddr_in& client_address, uwe::socket& sock, bool& exit_loop) {
-    DEBUG("Received join\n");
-
-    // first check user not already online
-    if (auto search = online_users.find(username); search != online_users.end()) {
+    
+    if (users.find(username) != users.end()) {
         handle_error(ERR_USER_ALREADY_ONLINE, client_address, sock, exit_loop);
-    }
-    else {
-        // add new user to known user map
+    } else {
+        auto* addr = new sockaddr_in(client_address);
+        users[username] = addr;
         
-        // send back JACK message to client that has joined
+        auto msg = chat::jack_msg();
+        sock.sendto(reinterpret_cast<const char*>(&msg), sizeof(msg), 0, (sockaddr*)&client_address, sizeof(client_address));
         
-        // send broadcast (use handle broadcast) to all other clients
+        for (const auto& user : users) {
+            if (user.first != username) {
+                auto broadcastMsg = chat::broadcast_msg("Server", username + " has joined the chat.");
+                sock.sendto(reinterpret_cast<const char*>(&broadcastMsg), sizeof(broadcastMsg), 0, (sockaddr*)user.second, sizeof(sockaddr_in));
+            }
+        }
 
-        // send list message (use handle_list) set 2nd argument to "__ALL"
-        
+        handle_list(users, USER_ALL, "", client_address, sock, exit_loop);
     }
 }
+
 
 /**
  * @brief handle jack message
@@ -150,25 +161,33 @@ void handle_jack(
  * @parm exit_loop set to true if event loop is to terminate
 */
 void handle_directmessage(
-    online_users& online_users, std::string username, std::string message,
-    struct sockaddr_in& client_address, uwe::socket& sock, bool& exit_loop) {
-    DEBUG("Received directmessage to %s\n", username.c_str());
+     online_users& users, std::string sender_username, std::string message,
+    struct sockaddr_in& sender_address, uwe::socket& sock, bool& exit_loop) {
+    
+    auto separator_pos = message.find(':');
+    if (separator_pos != std::string::npos) {
+        std::string recipient_username = message.substr(0, separator_pos);
+        std::string actual_message = message.substr(separator_pos + 1);
 
-    // handle sending direct message
-    if (auto search = online_users.find(username); search != online_users.end()) {
-        DEBUG("found user dm\n");
-        for (const auto user: online_users) {
-            // remember you need to translate the client IO address with inet_ntoa, 
-            // and also the user you are comparing
-
-            // check if user matches the incoming client address, using strcmp, and
-            // and if so send message with chat::dm_msg()
+        auto it = users.find(recipient_username);
+        if (it != users.end()) {
+            // Construct the direct message
+            auto dm_msg = chat::dm_msg(sender_username, actual_message);
+            
+            // Send the direct message to the intended recipient
+            sock.sendto(reinterpret_cast<const char*>(&dm_msg), sizeof(dm_msg), 0,
+                        (sockaddr*)it->second, sizeof(sockaddr_in));
+            DEBUG("Direct message sent from %s to %s: %s\n", sender_username.c_str(), recipient_username.c_str(), actual_message.c_str());
+        } else {
+            // Recipient user not found, handle error
+            // handle_error(ERR_USER_NOT_FOUND, sender_address, sock, exit_loop);
         }
-    }
-    else {
-        // TODO: error message
+    } else {
+        // Malformed direct message, handle error
+        // handle_error(ERR_INVALID_MESSAGE, sender_address, sock, exit_loop);
     }
 }
+
 
 /**
  * @brief handle list message
@@ -361,17 +380,17 @@ void handle_lack(
  * @parm exit_loop set to true if event loop is to terminate
 */
 void handle_exit(
-    online_users& online_users, std::string username, std::string, 
+    online_users& users, std::string, std::string, 
     struct sockaddr_in& client_address, uwe::socket& sock, bool& exit_loop) {
     
-    DEBUG("Received exit\n");
-
-    // send exit message (chat::exit_msg()) to each user, and clear up memory for them
-    
-    
-    // leave this code as it is required for exiting
+    for (const auto& user : users) {
+        auto msg = chat::exit_msg();
+        sock.sendto(reinterpret_cast<const char*>(&msg), sizeof(msg), 0, (sockaddr*)user.second, sizeof(sockaddr_in));
+    }
+    users.clear();
     exit_loop = true;
 }
+
 
 /**
  * @brief
@@ -462,7 +481,7 @@ void server() {
 */
 int main(void) { 
     // Set server IP address
-    uwe::set_ipaddr("192.168.1.8");
+    uwe::set_ipaddr("192.168.1.74");
     server();
 
     return 0;

@@ -1,4 +1,4 @@
-# Simple Makefile for IoT socket library and examples 
+
 
 CC = clang++
 AR = ar
@@ -52,3 +52,7 @@ $(BUILD_DIR)/$(SERVER): $(OBJECTS_SERVER) Makefile
 	$(ECHO) linking $<
 	$(CC)  -o $@ $(OBJECTS_SERVER) $(LDFLAGS)
 	$(ECHO) successs
+.PHONY: clean all
+
+clean:
+	rm -f $(BUILD_DIR)/$(APP) $(BUILD_DIR)/$(SERVER) $(OBJECTS_CLIENT) $(OBJECTS_SERVER)
