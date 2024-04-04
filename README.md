@@ -175,6 +175,8 @@ Communication between these threads and the main thread is facilitated by channe
                                 break;
                             }
 ```
+![Project Diagram](./iot_ws2_part2/fs.png "Project Diagram")
+
 - **List, Leave, and Exit Commands:** Implement additional commands allowing users to list all users, leave the chat, or exit the application.
 ```cpp
 // If the LEAVE command was received, mark as having sent the leave command and send a leave message to the server.
