@@ -203,14 +203,10 @@ Communication between these threads and the main thread is facilitated by channe
 
 Follow the compilation steps provided in Task 1's README, ensuring you replace any placeholders with the actual IP address and port number for the server and your chosen username.
 
+###  Expected Outputs
+
+Firstly, the GUI runs showing the clients on the right hand side. Testing the functions using: exit:  dm:the-clients-name: the-message leave: and all should run as requested 
 ### Testing
 
 Thoroughly test the client's functionality by connecting to the server, sending various types of messages, and observing the responses and updates in the UI. Use multiple client instances to test direct messaging and broadcasting functionalities.
 
-### Debugging
-
-To debug the client application, especially when using the GUI, redirect `stderr` output to a file using `2> debug.log`. This allows for real-time logging and easier troubleshooting.
-
-```c++
-/opt/iot/bin/chat_client "192.168.1.11" 1020 user2 2> debug.log
-tail -f debug.log
