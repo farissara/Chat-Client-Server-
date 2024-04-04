@@ -1,7 +1,7 @@
 # Chat Client-Server Project 
 
 ## Task 1:
-### Introduction
+### Overview
 
 This project is part of the Internet of Things (IoT) coursework, focusing on building a UDP-based chat server capable of handling multiple client connections, direct messaging, and server exit commands. The server is designed to wait for incoming messages and handle them according to the chat protocol defined in `chat.hpp`.
 
